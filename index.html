@@ -1,0 +1,1065 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VR Prism — Training v5 (Play Fix)</title>
+  <style>
+    :root { --ui-bg: rgba(12,16,22,.92); --ui-border: #1c2733; --ui-fore: #ddecff; --accent:#9bc1ff; }
+    html,body{height:100%;margin:0;background:#071019;color:var(--ui-fore);font-family:system-ui,-apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;}
+    canvas{position:fixed;left:0;top:0;width:100%;height:100%;z-index:1;display:block;background:#071019;}
+    #ui{position:fixed;inset:auto 12px 12px 12px;z-index:999;max-width:1200px;margin:0 auto;background:var(--ui-bg);backdrop-filter:blur(6px);border:1px solid var(--ui-border);border-radius:12px;padding:12px;box-shadow:0 10px 28px rgba(0,0,0,.35);}
+    #ui.hidden{display:none;}
+    .row{display:grid;grid-template-columns:160px 1fr 90px;gap:8px;align-items:center;margin:6px 0;}
+    input[type=range]{width:100%}
+    input[type=number]{width:100%;padding:6px;background:#0f1620;color:var(--ui-fore);border:1px solid #263346;border-radius:6px;box-sizing:border-box}
+    .numSmall{width:110px}
+    select,button{background:#14202a;color:var(--ui-fore);border:1px solid #263346;padding:8px 10px;border-radius:8px;cursor:pointer}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .seg{border:1px solid #20303b;border-radius:10px;padding:8px;background:linear-gradient(180deg, rgba(255,255,255,0.01), transparent)}
+    .note{font-size:12px;color:#c7d6ee}
+    #labels{position:fixed;top:calc(50% - 12px);left:0;width:100%;z-index:95;pointer-events:none;display:flex;justify-content:space-between;padding:0 18px}
+    .lab{background:rgba(20,26,36,.7);padding:6px 10px;border:1px solid #263346;border-radius:8px;font-weight:700}
+    /* Use grid with three columns: left, center (shared controls), right */
+    #ui-body{display:grid;grid-template-columns: 1fr 420px 1fr; gap:10px; align-items:start; margin-top:8px; position:relative;}
+    #leftPanel,#centerPanel,#rightPanel{transition:transform .28s ease,opacity .28s ease}
+    #leftPanel,#rightPanel{min-width:280px}
+    .collapsed{transform:translateX(-100%);opacity:0;height:0;padding:0;margin:0;overflow:hidden}
+    .collapsed-right{transform:translateX(100%);opacity:0;height:0;padding:0;margin:0;overflow:hidden}
+    #floatingControls{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:999;background:var(--ui-bg);padding:8px;border-radius:12px;border:1px solid var(--ui-border);display:flex;gap:8px;align-items:center;box-shadow:0 8px 20px rgba(0,0,0,0.5)}
+    #floatingControls.hidden{display:none}
+    .status{font-size:13px;color:#9bc1ff;font-weight:600}
+    /* compactPanel for parameter adjustments while main UI is hidden */
+    #compactPanel{position:fixed;left:50%;transform:translateX(-50%);bottom:10px;z-index:1001;background:rgba(6,10,14,0.95);padding:8px;border-radius:10px;border:1px solid #263346;max-width:96%;width:780px;max-height:48vh;overflow:auto;display:none}
+    #compactPanel.visible{display:block}
+    #compactPanel .row{grid-template-columns:120px 1fr 80px}
+    /* Responsive tweaks */
+    @media (max-width:1200px){ #ui-body{grid-template-columns: 1fr 360px 1fr;} #compactPanel{width:88%} }
+    @media (max-width:920px){
+      #ui{left:6px;right:6px; }
+      .row{grid-template-columns:140px 1fr; }
+      .grid{grid-template-columns:1fr}
+      #ui-body{grid-template-columns:1fr; }
+      #centerPanel{order:2}
+      #leftPanel{order:1}
+      #rightPanel{order:3}
+      #compactPanel{width:96%}
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c" aria-hidden="true"></canvas>
+  <div id="labels"><div class="lab">LEFT</div><div class="lab">RIGHT</div></div>
+
+  <div id="floatingControls" class="hidden" role="group" aria-label="Playback controls">
+    <button id="fplay">Play</button>
+    <button id="fpause">Pause</button>
+    <button id="fstop">Stop</button>
+    <label style="margin-left:8px"><input type="checkbox" id="autoHidePlay"> 자동 숨김(재생 시 UI 숨김)</label>
+    <div style="width:12px"></div>
+    <div id="smallStatus" class="status">정지</div>
+  </div>
+
+  <div id="compactPanel" aria-hidden="true" role="group" aria-label="Compact parameter controls">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <strong>Compact Controls (UI 숨김 시 사용)</strong>
+      <div><button id="compactToggle">닫기</button></div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div class="seg">
+        <strong>Left (좌안)</strong>
+        <div class="row"><div>거리 D (m)</div><input id="compact_L_dist" type="range" min="0.7" max="4" step="0.01" value="2.0"><div><span id="compact_L_dist_v">2.00</span></div></div>
+        <div class="row"><div>롤 (°)</div><input id="compact_L_roll" type="range" min="-3" max="3" step="0.05" value="0"><div><span id="compact_L_roll_v">0.00</span></div></div>
+        <div class="row"><div>토우 (°)</div><input id="compact_L_toe" type="range" min="-2" max="2" step="0.02" value="0"><div><span id="compact_L_toe_v">0.00</span></div></div>
+
+        <hr style="border-color:#16303f;margin:8px 0">
+        <div class="row"><div>각도 (°)</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="compact_cw_angle_L" type="range" min="0" max="360" step="0.1" value="30">
+            <input id="compact_cw_angle_L_num" class="numSmall" type="number" min="0" max="360" step="0.1" value="30">
+          </div>
+          <div><span id="compact_cw_angle_L_v">30.0</span></div>
+        </div>
+
+        <div class="row"><div>진폭 (mm)</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="compact_cw_amp_L" type="range" min="2" max="20" step="0.1" value="10">
+            <input id="compact_cw_amp_L_num" class="numSmall" type="number" min="2" max="20" step="0.1" value="10">
+          </div>
+          <div><span id="compact_cw_amp_L_v">10.0</span></div>
+        </div>
+
+        <div class="row"><div>주기 (s)</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="compact_cw_dur_L" type="range" min="0.5" max="10" step="0.1" value="3">
+            <input id="compact_cw_dur_L_num" class="numSmall" type="number" min="0.5" max="10" step="0.1" value="3">
+          </div>
+          <div><span id="compact_cw_dur_L_v">3.0</span></div>
+        </div>
+
+        <div class="row"><div>반복</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="compact_cw_reps_L" type="range" min="1" max="100" step="1" value="3">
+            <input id="compact_cw_reps_L_num" class="numSmall" type="number" min="1" max="100" step="1" value="3">
+          </div>
+          <div><span id="compact_cw_reps_L_v">3</span></div>
+        </div>
+      </div>
+
+      <div class="seg">
+        <strong>Right (우안)</strong>
+        <div class="row"><div>거리 D (m)</div><input id="compact_R_dist" type="range" min="0.7" max="4" step="0.01" value="2.0"><div><span id="compact_R_dist_v">2.00</span></div></div>
+        <div class="row"><div>롤 (°)</div><input id="compact_R_roll" type="range" min="-3" max="3" step="0.05" value="0"><div><span id="compact_R_roll_v">0.00</span></div></div>
+        <div class="row"><div>토우 (°)</div><input id="compact_R_toe" type="range" min="-2" max="2" step="0.02" value="0"><div><span id="compact_R_toe_v">0.00</span></div></div>
+
+        <hr style="border-color:#16303f;margin:8px 0">
+        <div class="row"><div>각도 (°)</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="compact_cw_angle_R" type="range" min="0" max="360" step="0.1" value="330">
+            <input id="compact_cw_angle_R_num" class="numSmall" type="number" min="0" max="360" step="0.1" value="330">
+          </div>
+          <div><span id="compact_cw_angle_R_v">330.0</span></div>
+        </div>
+
+        <div class="row"><div>진폭 (mm)</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="compact_cw_amp_R" type="range" min="2" max="20" step="0.1" value="10">
+            <input id="compact_cw_amp_R_num" class="numSmall" type="number" min="2" max="20" step="0.1" value="10">
+          </div>
+          <div><span id="compact_cw_amp_R_v">10.0</span></div>
+        </div>
+
+        <div class="row"><div>주기 (s)</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="compact_cw_dur_R" type="range" min="0.5" max="10" step="0.1" value="3">
+            <input id="compact_cw_dur_R_num" class="numSmall" type="number" min="0.5" max="10" step="0.1" value="3">
+          </div>
+          <div><span id="compact_cw_dur_R_v">3.0</span></div>
+        </div>
+
+        <div class="row"><div>반복</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="compact_cw_reps_R" type="range" min="1" max="100" step="1" value="3">
+            <input id="compact_cw_reps_R_num" class="numSmall" type="number" min="1" max="100" step="1" value="3">
+          </div>
+          <div><span id="compact_cw_reps_R_v">3</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ui" role="region" aria-label="Prism Control UI">
+    <div style="display:flex;align-items:center;gap:10px;justify-content:space-between">
+      <div style="display:flex;gap:8px;align-items:center">
+        <h2 style="margin:0;color:#b7d2ff">VR Prism — Training v5 (Play Fix)</h2>
+        <div class="note">F1: UI 토글 · 좌/우 접기 가능 · 실시간 슬라이더·숫자 입력 반영</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button id="foldLeftBtn" title="좌측 패널 접기/펼치기">◀</button>
+        <button id="foldRightBtn" title="우측 패널 접기/펼치기">▶</button>
+      </div>
+    </div>
+
+    <div id="ui-body">
+      <div id="leftPanel" class="seg" role="group" aria-label="Left controls">
+        <strong>콘텐츠 / 좌안</strong>
+        <!-- per-eye content distance / roll / toe -->
+        <div class="row"><div>콘텐츠 거리 D (m)</div><input id="L_dist" type="range" min="0.7" max="4" step="0.01" value="2.0"><div><span id="L_dist_v">2.00</span> m</div></div>
+        <div class="row"><div>사이클로 회전 (°)</div><input id="L_roll" type="range" min="-3" max="3" step="0.05" value="0"><div><span id="L_roll_v">0.00</span> °</div></div>
+        <div class="row"><div>토우‑인 (°)</div><input id="L_toe" type="range" min="-2" max="2" step="0.02" value="0"><div><span id="L_toe_v">0.00</span> °</div></div>
+        <hr style="border-color:#16303f;margin:8px 0">
+        <strong>좌안 프리즘 / 확대</strong>
+        <div class="row"><div>Base‑In (Δ)</div><input id="L_BI" type="range" min="0" max="5" step="0.25" value="0"><div><span id="L_BI_v">0.00</span> Δ</div></div>
+        <div class="row"><div>Base‑Out (Δ)</div><input id="L_BO" type="range" min="0" max="5" step="0.25" value="0"><div><span id="L_BO_v">0.00</span> Δ</div></div>
+        <div class="row"><div>Base‑Up (Δ)</div><input id="L_BU" type="range" min="0" max="5" step="0.25" value="0"><div><span id="L_BU_v">0.00</span> Δ</div></div>
+        <div class="row"><div>Base‑Down (Δ)</div><input id="L_BD" type="range" min="0" max="5" step="0.25" value="0"><div><span id="L_BD_v">0.00</span> Δ</div></div>
+        <div class="row"><div>확대 (Scale)</div><input id="L_mag" type="range" min="0.5" max="1.5" step="0.01" value="1.00"><div><span id="L_mag_v">1.00</span> x</div></div>
+        <div class="row"><div>근거리 보정 (m)</div><input id="L_z" type="range" min="-0.10" max="0.10" step="0.001" value="0.000"><div><span id="L_z_v">0.000</span> m</div></div>
+      </div>
+
+      <div id="centerPanel" class="seg" role="group" aria-label="Shared controls" style="min-width:320px;">
+        <strong>미디어 / 재생 / VR</strong>
+        <div class="row"><div>이미지/동영상 업로드</div><input id="asset" type="file" accept="image/*,video/*"><div><button id="clearAsset">초기화</button></div></div>
+
+        <div style="display:flex;gap:8px;margin:6px 0;align-items:center;flex-wrap:wrap;">
+          <button id="uiPlay" disabled>Play</button>
+          <button id="uiPause" disabled>Pause</button>
+          <button id="uiStop" disabled>Stop</button>
+          <label style="margin-left:8px"><input type="checkbox" id="autoHidePlay_ui"> 자동 숨김(재생 시 UI 숨김)</label>
+          <div style="flex:1"></div>
+          <div id="mediaNote" class="note" style="margin-left:8px">비디오: 업로드 후 Play 사용</div>
+        </div>
+
+        <div style="display:flex;gap:8px;margin:6px 0;">
+          <button id="enterVR">VR 모드</button>
+          <button id="reset">리셋</button>
+          <button id="runTests">자기진단</button>
+        </div>
+
+        <hr style="border-color:#16303f;margin:8px 0">
+
+        <strong>미니 상태</strong>
+        <div style="display:flex;gap:8px;align-items:center">
+          <div id="cw_status" class="note">상태: 정지</div>
+          <div style="flex:1"></div>
+          <div class="note">좌/우 별도 파라미터 사용 가능</div>
+        </div>
+
+        <hr style="border-color:#16303f;margin:8px 0">
+
+        <!-- Recording UI (added) -->
+        <strong>녹화 (양쪽 동시 녹화 — 다운로드는 좌/우 별도)</strong>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap">
+          <button id="recStart">녹화 시작</button>
+          <button id="recStop" disabled>녹화 중지</button>
+          <button id="recDownloadL" disabled>왼쪽 다운로드</button>
+          <button id="recDownloadR" disabled>오른쪽 다운로드</button>
+          <div style="flex:1"></div>
+          <div id="recStatus" class="note">준비됨</div>
+        </div>
+
+      </div>
+
+      <div id="rightPanel" class="seg" role="group" aria-label="Right controls">
+        <strong>콘텐츠 / 우안</strong>
+
+        <!-- per-eye content distance / roll / toe -->
+        <div class="row"><div>콘텐츠 거리 D (m)</div><input id="R_dist" type="range" min="0.7" max="4" step="0.01" value="2.0"><div><span id="R_dist_v">2.00</span> m</div></div>
+        <div class="row"><div>사이클로 회전 (°)</div><input id="R_roll" type="range" min="-3" max="3" step="0.05" value="0"><div><span id="R_roll_v">0.00</span> °</div></div>
+        <div class="row"><div>토우‑인 (°)</div><input id="R_toe" type="range" min="-2" max="2" step="0.02" value="0"><div><span id="R_toe_v">0.00</span> °</div></div>
+
+        <hr style="border-color:#16303f;margin:8px 0">
+        <strong>우안 프리즘 / 확대</strong>
+        <div class="row"><div>Base‑In (Δ)</div><input id="R_BI" type="range" min="0" max="5" step="0.25" value="0"><div><span id="R_BI_v">0.00</span> Δ</div></div>
+        <div class="row"><div>Base‑Out (Δ)</div><input id="R_BO" type="range" min="0" max="5" step="0.25" value="0"><div><span id="R_BO_v">0.00</span> Δ</div></div>
+        <div class="row"><div>Base‑Up (Δ)</div><input id="R_BU" type="range" min="0" max="5" step="0.25" value="0"><div><span id="R_BU_v">0.00</span> Δ</div></div>
+        <div class="row"><div>Base‑Down (Δ)</div><input id="R_BD" type="range" min="0" max="5" step="0.25" value="0"><div><span id="R_BD_v">0.00</span> Δ</div></div>
+        <div class="row"><div>확대 (Scale)</div><input id="R_mag" type="range" min="0.5" max="1.5" step="0.01" value="1.00"><div><span id="R_mag_v">1.00</span> x</div></div>
+        <div class="row"><div>근거리 보정 (m)</div><input id="R_z" type="range" min="-0.10" max="0.10" step="0.001" value="0.000"><div><span id="R_z_v">0.000</span> m</div></div>
+
+        <hr style="border-color:#16303f;margin:8px 0">
+        <strong>Training (각도/모드/진폭/속도/반복) — 좌/우 별도 설정</strong>
+        <div class="row"><div>Mode</div><select id="cw_mode"><option value="reflect">반사형 (out→in)</option><option value="orbit">완전 원형 (회전)</option></select><div></div></div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div class="seg">
+            <strong>Left (좌안)</strong>
+            <div class="row"><div>각도 (°)</div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <input id="cw_angle_L" type="range" min="0" max="360" step="0.1" value="30">
+                <input id="cw_angle_L_num" class="numSmall" type="number" min="0" max="360" step="0.1" value="30">
+              </div>
+              <div style="text-align:right" class="note"><span id="cw_angle_L_v">30.0</span>°</div>
+            </div>
+
+            <div class="row"><div>진폭 (mm)</div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <input id="cw_amp_L" type="range" min="2" max="20" step="0.1" value="10">
+                <input id="cw_amp_L_num" class="numSmall" type="number" min="2" max="20" step="0.1" value="10">
+              </div>
+              <div style="text-align:right" class="note"><span id="cw_amp_L_v">10.0</span> mm</div>
+            </div>
+
+            <div class="row"><div>주기 (s)</div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <input id="cw_duration_L" type="range" min="0.5" max="10" step="0.1" value="3">
+                <input id="cw_duration_L_num" class="numSmall" type="number" min="0.5" max="10" step="0.1" value="3">
+              </div>
+              <div style="text-align:right" class="note"><span id="cw_duration_L_v">3.0</span> s</div>
+            </div>
+
+            <div class="row"><div>반복</div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <input id="cw_repeats_L" type="range" min="1" max="100" step="1" value="3">
+                <input id="cw_repeats_L_num" class="numSmall" type="number" min="1" max="100" step="1" value="3">
+              </div>
+              <div style="text-align:right" class="note"><span id="cw_repeats_L_v">3</span></div>
+            </div>
+          </div>
+
+          <div class="seg">
+            <strong>Right (우안)</strong>
+            <div class="row"><div>각도 (°)</div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <input id="cw_angle_R" type="range" min="0" max="360" step="0.1" value="330">
+                <input id="cw_angle_R_num" class="numSmall" type="number" min="0" max="360" step="0.1" value="330">
+              </div>
+              <div style="text-align:right" class="note"><span id="cw_angle_R_v">330.0</span>°</div>
+            </div>
+
+            <div class="row"><div>진폭 (mm)</div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <input id="cw_amp_R" type="range" min="2" max="20" step="0.1" value="10">
+                <input id="cw_amp_R_num" class="numSmall" type="number" min="2" max="20" step="0.1" value="10">
+              </div>
+              <div style="text-align:right" class="note"><span id="cw_amp_R_v">10.0</span> mm</div>
+            </div>
+
+            <div class="row"><div>주기 (s)</div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <input id="cw_duration_R" type="range" min="0.5" max="10" step="0.1" value="3">
+                <input id="cw_duration_R_num" class="numSmall" type="number" min="0.5" max="10" step="0.1" value="3">
+              </div>
+              <div style="text-align:right" class="note"><span id="cw_duration_R_v">3.0</span> s</div>
+            </div>
+
+            <div class="row"><div>반복</div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <input id="cw_repeats_R" type="range" min="1" max="100" step="1" value="3">
+                <input id="cw_repeats_R_num" class="numSmall" type="number" min="1" max="100" step="1" value="3">
+              </div>
+              <div style="text-align:right" class="note"><span id="cw_repeats_R_v">3</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+          <label><input id="cw_left" type="checkbox" checked> Left</label>
+          <label style="margin-left:8px"><input id="cw_right" type="checkbox" checked> Right</label>
+          <div style="flex:1"></div>
+          <button id="cw_start" class="small">시작</button>
+          <button id="cw_stop" class="small">정지</button>
+          <button id="cw_toggleTargets" class="small">타겟 토글</button>
+        </div>
+
+        <div id="cw_log" style="margin-top:8px;background:rgba(8,12,18,.6);border:1px solid #263346;padding:8px;border-radius:8px;height:90px;overflow:auto;font-size:12px"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+    import { VRButton } from 'https://unpkg.com/three@0.160.0/examples/jsm/webxr/VRButton.js';
+
+    window.addEventListener('DOMContentLoaded', init);
+
+    function init(){
+      const $ = id => document.getElementById(id);
+
+      // Renderer / Scene
+      const canvas = $('c');
+      // IMPORTANT: enable preserveDrawingBuffer so we can read back pixels / drawImage from the canvas.
+      // Without this many browsers will produce a black frame when reading the WebGL canvas.
+      const renderer = new THREE.WebGLRenderer({ antialias:true, canvas, alpha:false, preserveDrawingBuffer:true });
+      renderer.setPixelRatio(Math.min(2, window.devicePixelRatio||1));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.xr.enabled = true;
+
+      const hiddenVRButton = VRButton.createButton(renderer);
+      hiddenVRButton.style.display = 'none';
+      document.body.appendChild(hiddenVRButton);
+
+      const scene = new THREE.Scene(); scene.background = new THREE.Color(0x071019);
+      const camera = new THREE.PerspectiveCamera(65, window.innerWidth/window.innerHeight, 0.01, 100);
+      camera.position.set(0,0,0.2);
+      scene.add(new THREE.HemisphereLight(0x99ccff,0x112233,0.6));
+
+      // Planes and targets
+      const gridTex = makeCalibrationTexture(1024,1024);
+      gridTex.wrapS = gridTex.wrapT = THREE.RepeatWrapping;
+      const planeGeom = new THREE.PlaneGeometry(1.6, 0.9, 1, 1);
+      const leftMat = new THREE.MeshBasicMaterial({ map: gridTex, toneMapped:false });
+      const rightMat = new THREE.MeshBasicMaterial({ map: gridTex, toneMapped:false });
+      const leftPlane = new THREE.Mesh(planeGeom, leftMat);
+      const rightPlane = new THREE.Mesh(planeGeom, rightMat);
+      leftPlane.layers.set(1); rightPlane.layers.set(2);
+      scene.add(leftPlane, rightPlane);
+
+      const cross = makeFixationCross(); scene.add(cross);
+      const leftTarget = new THREE.Mesh(new THREE.CircleGeometry(0.015,24), new THREE.MeshBasicMaterial({ color:0x00ff99 }));
+      const rightTarget = new THREE.Mesh(new THREE.CircleGeometry(0.015,24), new THREE.MeshBasicMaterial({ color:0xff6b6b }));
+      leftTarget.layers.set(1); rightTarget.layers.set(2);
+      scene.add(leftTarget, rightTarget);
+      let targetsVisible = true;
+
+      // debug handle
+      window._prism_debug = { leftPlane, rightPlane, leftTarget, rightTarget, cross, last:null };
+
+      // state (expanded per-eye)
+      const state = {
+        // per-eye display distance & orientation
+        L_D:2.0, R_D:2.0,
+        L_roll:0, R_roll:0,
+        L_toe:0, R_toe:0,
+        // prism values (kept)
+        L_BI:0,L_BO:0,L_BU:0,L_BD:0,
+        R_BI:0,R_BO:0,R_BU:0,R_BD:0,
+        L_mag:1.0,R_mag:1.0,
+        L_z:0,R_z:0,
+        L_anim:{x:0,y:0}, R_anim:{x:0,y:0},
+        // media
+        assetType:'none', video:null, videoTex:null, imageTex:null
+      };
+
+      // expose state for debugging in console
+      window.prismState = state;
+
+      // cw training state with per-eye params
+      const cw = {
+        mode:'reflect',
+        baseDegL:30, baseRadL: -30*Math.PI/180,
+        baseDegR:330, baseRadR: -330*Math.PI/180,
+        ampMetersL:0.01, ampMetersR:0.01,
+        durationMsL:3000, durationMsR:3000,
+        repeatsL:3, repeatsR:3,
+        runningLeft:false, runningRight:false, started:false, startTime:0,
+        logLines:[]
+      };
+
+      // utility
+      const setText = (id, txt)=>{ const el = $(id); if (el) el.textContent = txt; };
+
+      // Helper to bind slider to state and label
+      function bindRangeToState(id, stateKey, labelId, digits=2){
+        const el = $(id), lab = labelId?$(labelId):null;
+        const on = ()=>{ const n=parseFloat(el.value); state[stateKey] = Number.isFinite(n)?n:0; if(lab) lab.textContent = Number(state[stateKey]).toFixed(digits); };
+        el.addEventListener('input', on); on(); return el;
+      }
+
+      // Bind per-eye content & orientation
+      bindRangeToState('L_dist','L_D','L_dist_v',2);
+      bindRangeToState('R_dist','R_D','R_dist_v',2);
+      bindRangeToState('L_roll','L_roll','L_roll_v',2);
+      bindRangeToState('R_roll','R_roll','R_roll_v',2);
+      bindRangeToState('L_toe','L_toe','L_toe_v',2);
+      bindRangeToState('R_toe','R_toe','R_toe_v',2);
+
+      // prism binds (unchanged)
+      const prismIds = ['L_BI','L_BO','L_BU','L_BD','R_BI','R_BO','R_BU','R_BD'];
+      prismIds.forEach(id => {
+        const el = $(id), lab = $(id+'_v');
+        const on = ()=>{ const n=parseFloat(el.value); state[id] = Number.isFinite(n)?n:0; if(lab) lab.textContent = Number(state[id]).toFixed(2); };
+        el.addEventListener('input', on); on();
+      });
+
+      // mag / z binds
+      ['L_mag','R_mag'].forEach(id=>{
+        const el=$(id), lab=$(id+'_v');
+        el.addEventListener('input', ()=>{ const n=parseFloat(el.value); state[id]=Number.isFinite(n)?n:0; if(lab) lab.textContent = Number(state[id]).toFixed(2); }); el.dispatchEvent(new Event('input'));
+      });
+      ['L_z','R_z'].forEach(id=>{
+        const el=$(id), lab=$(id+'_v');
+        el.addEventListener('input', ()=>{ const n=parseFloat(el.value); state[id]=Number.isFinite(n)?n:0; if(lab) lab.textContent = Number(state[id]).toFixed(3); }); el.dispatchEvent(new Event('input'));
+      });
+
+      // cw UI: per-eye bindings (range + number inputs two-way)
+      function clamp(v,min,max){ v=Number(v); if(isNaN(v)) return min; return Math.min(max, Math.max(min, v)); }
+
+      // Left angle
+      const cw_angle_L = $('cw_angle_L'), cw_angle_L_num = $('cw_angle_L_num'), cw_angle_L_v = $('cw_angle_L_v');
+      function updateAngleLFromRange(){ const v = Number(cw_angle_L.value); cw.baseDegL = v; cw.baseRadL = -v*Math.PI/180; cw_angle_L_num.value = v; cw_angle_L_v.textContent = v.toFixed(1); }
+      function updateAngleLFromNum(){ const v = clamp(cw_angle_L_num.value, 0, 360); cw_angle_L.value = v; updateAngleLFromRange(); }
+      cw_angle_L.addEventListener('input', updateAngleLFromRange);
+      cw_angle_L_num.addEventListener('input', updateAngleLFromNum);
+      updateAngleLFromRange();
+
+      // Right angle
+      const cw_angle_R = $('cw_angle_R'), cw_angle_R_num = $('cw_angle_R_num'), cw_angle_R_v = $('cw_angle_R_v');
+      function updateAngleRFromRange(){ const v = Number(cw_angle_R.value); cw.baseDegR = v; cw.baseRadR = -v*Math.PI/180; cw_angle_R_num.value = v; cw_angle_R_v.textContent = v.toFixed(1); }
+      function updateAngleRFromNum(){ const v = clamp(cw_angle_R_num.value, 0, 360); cw_angle_R.value = v; updateAngleRFromRange(); }
+      cw_angle_R.addEventListener('input', updateAngleRFromRange);
+      cw_angle_R_num.addEventListener('input', updateAngleRFromNum);
+      updateAngleRFromRange();
+
+      // amplitude L
+      const cw_amp_L = $('cw_amp_L'), cw_amp_L_num = $('cw_amp_L_num'), cw_amp_L_v = $('cw_amp_L_v');
+      function updateAmpLFromRange(){ const v=Number(cw_amp_L.value); cw.ampMetersL = v/1000; cw_amp_L_num.value = v; cw_amp_L_v.textContent = v.toFixed(1); }
+      function updateAmpLFromNum(){ const v = clamp(cw_amp_L_num.value, 2, 20); cw_amp_L.value = v; updateAmpLFromRange(); }
+      cw_amp_L.addEventListener('input', updateAmpLFromRange);
+      cw_amp_L_num.addEventListener('input', updateAmpLFromNum);
+      updateAmpLFromRange();
+
+      // amplitude R
+      const cw_amp_R = $('cw_amp_R'), cw_amp_R_num = $('cw_amp_R_num'), cw_amp_R_v = $('cw_amp_R_v');
+      function updateAmpRFromRange(){ const v=Number(cw_amp_R.value); cw.ampMetersR = v/1000; cw_amp_R_num.value = v; cw_amp_R_v.textContent = v.toFixed(1); }
+      function updateAmpRFromNum(){ const v = clamp(cw_amp_R_num.value, 2, 20); cw_amp_R.value = v; updateAmpRFromRange(); }
+      cw_amp_R.addEventListener('input', updateAmpRFromRange);
+      cw_amp_R_num.addEventListener('input', updateAmpRFromNum);
+      updateAmpRFromRange();
+
+      // duration L
+      const cw_dur_L = $('cw_duration_L'), cw_dur_L_num = $('cw_duration_L_num'), cw_dur_L_v = $('cw_duration_L_v');
+      function updateDurLFromRange(){ const v=Number(cw_dur_L.value); cw.durationMsL = v*1000; cw_dur_L_num.value = v; cw_dur_L_v.textContent = v.toFixed(1); }
+      function updateDurLFromNum(){ const v = clamp(cw_dur_L_num.value, 0.5, 10); cw_dur_L.value = v; updateDurLFromRange(); }
+      cw_dur_L.addEventListener('input', updateDurLFromRange);
+      cw_dur_L_num.addEventListener('input', updateDurLFromNum);
+      updateDurLFromRange();
+
+      // duration R
+      const cw_dur_R = $('cw_duration_R'), cw_dur_R_num = $('cw_duration_R_num'), cw_dur_R_v = $('cw_duration_R_v');
+      function updateDurRFromRange(){ const v=Number(cw_dur_R.value); cw.durationMsR = v*1000; cw_dur_R_num.value = v; cw_dur_R_v.textContent = v.toFixed(1); }
+      function updateDurRFromNum(){ const v = clamp(cw_dur_R_num.value, 0.5, 10); cw_dur_R.value = v; updateDurRFromRange(); }
+      cw_dur_R.addEventListener('input', updateDurRFromRange);
+      cw_dur_R_num.addEventListener('input', updateDurRFromNum);
+      updateDurRFromRange();
+
+      // repeats L
+      const cw_reps_L = $('cw_repeats_L'), cw_reps_L_num = $('cw_repeats_L_num'), cw_reps_L_v = $('cw_repeats_L_v');
+      function updateRepsLFromRange(){ const v=Math.max(1, Math.round(Number(cw_reps_L.value))); cw.repeatsL = v; cw_reps_L_num.value = v; cw_reps_L_v.textContent = v; }
+      function updateRepsLFromNum(){ const v = Math.max(1, Math.round(Number(cw_reps_L_num.value)||1)); cw_reps_L.value = v; updateRepsLFromRange(); }
+      cw_reps_L.addEventListener('input', updateRepsLFromRange);
+      cw_reps_L_num.addEventListener('input', updateRepsLFromNum);
+      updateRepsLFromRange();
+
+      // repeats R
+      const cw_reps_R = $('cw_repeats_R'), cw_reps_R_num = $('cw_repeats_R_num'), cw_reps_R_v = $('cw_repeats_R_v');
+      function updateRepsRFromRange(){ const v=Math.max(1, Math.round(Number(cw_reps_R.value))); cw.repeatsR = v; cw_reps_R_num.value = v; cw_reps_R_v.textContent = v; }
+      function updateRepsRFromNum(){ const v = Math.max(1, Math.round(Number(cw_reps_R_num.value)||1)); cw_reps_R.value = v; updateRepsRFromRange(); }
+      cw_reps_R.addEventListener('input', updateRepsRFromRange);
+      cw_reps_R_num.addEventListener('input', updateRepsRFromNum);
+      updateRepsRFromRange();
+
+      // CW mode
+      $('cw_mode').addEventListener('change', e => cw.mode = e.target.value);
+
+      // Compact panel two-way bindings (sync with main controls)
+      function bindCompactTwoWay(rangeId, numId, mainRangeId, mainNumId, updateMainFn){
+        const r = $(rangeId), n = $(numId);
+        if (!r || !n) return;
+        const onRange = ()=>{ const v=r.value; n.value = v; if (mainRangeId && $(mainRangeId)) { $(mainRangeId).value = v; } if (updateMainFn) updateMainFn(v); };
+        const onNum = ()=>{ let v=n.value; n.value = v; r.value = v; if (mainRangeId && $(mainRangeId)) { $(mainRangeId).value = v; } if (updateMainFn) updateMainFn(v); };
+        r.addEventListener('input', onRange); n.addEventListener('input', onNum); onRange();
+      }
+
+      // compact -> left: angle/amp/dur/reps
+      bindCompactTwoWay('compact_cw_angle_L', 'compact_cw_angle_L_num', 'cw_angle_L', 'cw_angle_L_num', v=>{ cw.baseDegL = Number(v); cw.baseRadL = -cw.baseDegL*Math.PI/180; setText('compact_cw_angle_L_v', Number(v).toFixed(1)); setText('cw_angle_L_v', Number(v).toFixed(1)); });
+      bindCompactTwoWay('compact_cw_amp_L', 'compact_cw_amp_L_num', 'cw_amp_L', 'cw_amp_L_num', v=>{ cw.ampMetersL = Number(v)/1000; setText('compact_cw_amp_L_v', Number(v).toFixed(1)); setText('cw_amp_L_v', Number(v).toFixed(1)); });
+      bindCompactTwoWay('compact_cw_dur_L', 'compact_cw_dur_L_num', 'cw_duration_L', 'cw_duration_L_num', v=>{ cw.durationMsL = Number(v)*1000; setText('compact_cw_dur_L_v', Number(v).toFixed(1)); setText('cw_duration_L_v', Number(v).toFixed(1)); });
+      bindCompactTwoWay('compact_cw_reps_L', 'compact_cw_reps_L_num', 'cw_repeats_L', 'cw_repeats_L_num', v=>{ cw.repeatsL = Math.max(1, Math.round(Number(v)||1)); setText('compact_cw_reps_L_v', cw.repeatsL); setText('cw_repeats_L_v', cw.repeatsL); });
+
+      // compact -> right
+      bindCompactTwoWay('compact_cw_angle_R', 'compact_cw_angle_R_num', 'cw_angle_R', 'cw_angle_R_num', v=>{ cw.baseDegR = Number(v); cw.baseRadR = -cw.baseDegR*Math.PI/180; setText('compact_cw_angle_R_v', Number(v).toFixed(1)); setText('cw_angle_R_v', Number(v).toFixed(1)); });
+      bindCompactTwoWay('compact_cw_amp_R', 'compact_cw_amp_R_num', 'cw_amp_R', 'cw_amp_R_num', v=>{ cw.ampMetersR = Number(v)/1000; setText('compact_cw_amp_R_v', Number(v).toFixed(1)); setText('cw_amp_R_v', Number(v).toFixed(1)); });
+      bindCompactTwoWay('compact_cw_dur_R', 'compact_cw_dur_R_num', 'cw_duration_R', 'cw_duration_R_num', v=>{ cw.durationMsR = Number(v)*1000; setText('compact_cw_dur_R_v', Number(v).toFixed(1)); setText('cw_duration_R_v', Number(v).toFixed(1)); });
+      bindCompactTwoWay('compact_cw_reps_R', 'compact_cw_reps_R_num', 'cw_repeats_R', 'cw_repeats_R_num', v=>{ cw.repeatsR = Math.max(1, Math.round(Number(v)||1)); setText('compact_cw_reps_R_v', cw.repeatsR); setText('cw_repeats_R_v', cw.repeatsR); });
+
+      // compact -> per-eye D/roll/toe (sync)
+      bindCompactTwoWay('compact_L_dist','compact_L_dist_v','L_dist',null,v=>{ state.L_D = Number(v); setText('compact_L_dist_v', Number(v).toFixed(2)); setText('L_dist_v', Number(v).toFixed(2)); });
+      bindCompactTwoWay('compact_L_roll','compact_L_roll_v','L_roll',null,v=>{ state.L_roll = Number(v); setText('compact_L_roll_v', Number(v).toFixed(2)); setText('L_roll_v', Number(v).toFixed(2)); });
+      bindCompactTwoWay('compact_L_toe','compact_L_toe_v','L_toe',null,v=>{ state.L_toe = Number(v); setText('compact_L_toe_v', Number(v).toFixed(2)); setText('L_toe_v', Number(v).toFixed(2)); });
+
+      bindCompactTwoWay('compact_R_dist','compact_R_dist_v','R_dist',null,v=>{ state.R_D = Number(v); setText('compact_R_dist_v', Number(v).toFixed(2)); setText('R_dist_v', Number(v).toFixed(2)); });
+      bindCompactTwoWay('compact_R_roll','compact_R_roll_v','R_roll',null,v=>{ state.R_roll = Number(v); setText('compact_R_roll_v', Number(v).toFixed(2)); setText('R_roll_v', Number(v).toFixed(2)); });
+      bindCompactTwoWay('compact_R_toe','compact_R_toe_v','R_toe',null,v=>{ state.R_toe = Number(v); setText('compact_R_toe_v', Number(v).toFixed(2)); setText('R_toe_v', Number(v).toFixed(2)); });
+
+      // panel fold
+      let leftCollapsed=false, rightCollapsed=false;
+      $('foldLeftBtn').addEventListener('click', ()=>{ leftCollapsed = !leftCollapsed; $('leftPanel').classList.toggle('collapsed', leftCollapsed); $('foldLeftBtn').textContent = leftCollapsed ? '▶' : '◀'; adjustCanvasForUI(); });
+      $('foldRightBtn').addEventListener('click', ()=>{ rightCollapsed = !rightCollapsed; $('rightPanel').classList.toggle('collapsed-right', rightCollapsed); $('foldRightBtn').textContent = rightCollapsed ? '◀' : '▶'; adjustCanvasForUI(); });
+
+      // F1 toggles UI; show compactPanel so parameters can still be adjusted in real time
+      const compact = $('compactPanel');
+      const compactToggle = $('compactToggle');
+      compactToggle.addEventListener('click', ()=>{ compact.classList.remove('visible'); compact.setAttribute('aria-hidden','true'); });
+
+      document.addEventListener('keydown', (e)=>{ if (e.key === 'F1'){ e.preventDefault(); const uiEl = $('ui'); uiEl.classList.toggle('hidden'); // show compact only when UI hidden
+          if (uiEl.classList.contains('hidden')){ // show compact controls for real-time tweaking
+            compact.classList.add('visible'); compact.setAttribute('aria-hidden','false');
+          } else { compact.classList.remove('visible'); compact.setAttribute('aria-hidden','true'); }
+          adjustCanvasForUI();
+          updateFloatingControlsVisibility();
+      } });
+
+      // floating controls visibility
+      const floatingControls = $('floatingControls');
+      function updateFloatingControlsVisibility(){
+        const uiHidden = $('ui').classList.contains('hidden');
+        if (uiHidden) floatingControls.classList.remove('hidden');
+        else {
+          if (state.video && !state.video.paused && $('autoHidePlay').checked) floatingControls.classList.remove('hidden'); else floatingControls.classList.add('hidden');
+        }
+      }
+
+      // Asset handling (unchanged)
+      const assetInput = $('asset');
+      assetInput.addEventListener('change', async ()=> {
+        const f = assetInput.files && assetInput.files[0];
+        if (!f) return;
+        if (f.type.startsWith('video/')) await loadVideoDataURL(f);
+        else if (f.type.startsWith('image/')) await loadImageDataURL(f);
+        else note('이미지/동영상만 지원합니다.');
+      });
+      $('clearAsset').addEventListener('click', clearAsset);
+
+      async function readAsDataURL(file){ return new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=()=>rej(new Error('파일 읽기 실패')); r.readAsDataURL(file); }); }
+
+      async function loadVideoDataURL(file){
+        try{
+          clearAsset();
+          const dataUrl = await readAsDataURL(file);
+          const vid = document.createElement('video');
+          vid.src = dataUrl; vid.loop = true; vid.muted = true; vid.playsInline = true; vid.autoplay = false; vid.crossOrigin = 'anonymous';
+
+          vid.addEventListener('error', (e)=>{ console.error('video element error', e); note('비디오 로드 에러'); });
+
+          vid.addEventListener('loadedmetadata', ()=>{ note('비디오 메타데이터 로드됨 — Play 버튼으로 재생하세요'); });
+
+          const onPlayable = ()=> {
+            if (state.videoTex) return;
+            try{
+              const vtex = new THREE.VideoTexture(vid);
+              vtex.colorSpace = THREE.SRGBColorSpace;
+              vtex.minFilter = THREE.LinearFilter; vtex.magFilter = THREE.LinearFilter;
+              leftPlane.material.map = vtex; rightPlane.material.map = vtex;
+              leftPlane.material.needsUpdate = rightPlane.material.needsUpdate = true;
+              state.video = vid; state.videoTex = vtex; state.assetType = 'video';
+              // enable UI buttons
+              $('uiPlay').disabled = false; $('uiPause').disabled = false; $('uiStop').disabled = false;
+              // enable recording start (user can record current canvas)
+              $('recStart').disabled = false;
+              // wire UI buttons to control video
+              setupUiPlaybackHandlers();
+              note('비디오 텍스처 준비됨 — Play 버튼을 눌러 재생하세요');
+              updateFloatingControlsVisibility();
+            }catch(e){ console.error('VideoTexture 생성 실패', e); note('비디오 텍스처 생성 실패'); }
+          };
+          vid.addEventListener('canplay', onPlayable);
+          vid.addEventListener('playing', onPlayable);
+
+          state.video = vid; state.assetType = 'video';
+          note('비디오 로드(대기) — canplay 시 텍스처 생성됩니다.');
+        }catch(err){ console.error(err); note('비디오 읽기 실패: ' + (err.message||err)); }
+      }
+
+      async function loadImageDataURL(file){
+        try{
+          clearAsset();
+          const dataUrl = await readAsDataURL(file);
+          const img = new Image(); img.crossOrigin='anonymous'; img.src = dataUrl; await img.decode();
+          const tex = new THREE.Texture(img); tex.needsUpdate = true; tex.colorSpace = THREE.SRGBColorSpace;
+          leftPlane.material.map = tex; rightPlane.material.map = tex;
+          leftPlane.material.needsUpdate = rightPlane.material.needsUpdate = true;
+          state.assetType='image'; state.imageTex = tex;
+          // enable recording once image is shown
+          $('recStart').disabled = false;
+          note('이미지 로드 완료');
+        }catch(err){ console.error(err); note('이미지 로드 실패'); }
+      }
+
+      function clearAsset(){
+        try{ if (state.video){ try{ state.video.pause(); }catch(e){} try{ state.video.src=''; }catch(e){} } }catch(e){}
+        try{ if (state.videoTex){ state.videoTex.dispose(); } }catch(e){}
+        state.video = null; state.videoTex = null; state.imageTex = null; state.assetType='none';
+        leftPlane.material.map = gridTex; rightPlane.material.map = gridTex;
+        leftPlane.material.needsUpdate = rightPlane.material.needsUpdate = true;
+        // disable UI playback buttons
+        $('uiPlay').disabled = true; $('uiPause').disabled = true; $('uiStop').disabled = true;
+        // disable recording start
+        $('recStart').disabled = true;
+        updateFloatingControlsVisibility();
+        note('콘텐츠 초기화됨');
+      }
+
+      // Setup UI playback button handlers (enabled when video ready)
+      function setupUiPlaybackHandlers(){
+        $('uiPlay').onclick = async ()=>{
+          if (!state.video){ note('비디오 없음'); return; }
+          try{
+            await state.video.play();
+            // update floating/auto-hide
+            if ($('autoHidePlay_ui').checked) { $('ui').classList.add('hidden'); compact.classList.add('visible'); compact.setAttribute('aria-hidden','false'); }
+            $('smallStatus').textContent = '재생 중';
+            updateFloatingControlsVisibility();
+          }catch(err){
+            console.warn('video.play rejected', err);
+            note('브라우저가 자동재생을 차단했습니다. 재생 버튼을 다시 누르거나 콘솔에서 직접 play() 호출하세요.');
+          }
+        };
+        $('uiPause').onclick = ()=>{ if (state.video) state.video.pause(); $('smallStatus').textContent='일시정지'; updateFloatingControlsVisibility(); };
+        $('uiStop').onclick = ()=>{ if (state.video){ state.video.pause(); try{ state.video.currentTime = 0; }catch(e){} } $('smallStatus').textContent='정지'; updateFloatingControlsVisibility(); };
+
+        // also wire floating controls to same video
+        $('fplay').onclick = $('uiPlay').onclick;
+        $('fpause').onclick = $('uiPause').onclick;
+        $('fstop').onclick = $('uiStop').onclick;
+
+        // make sure play/pause update status
+        state.video.addEventListener('play', ()=>{ $('smallStatus').textContent='재생 중'; updateFloatingControlsVisibility(); });
+        state.video.addEventListener('pause', ()=>{ $('smallStatus').textContent='일시정지'; updateFloatingControlsVisibility(); });
+        state.video.addEventListener('ended', ()=>{ $('smallStatus').textContent='종료'; updateFloatingControlsVisibility(); });
+      }
+
+      // training controls (start/stop) with per-eye params
+      $('cw_start').addEventListener('click', ()=>{
+        const leftEnabled = $('cw_left').checked, rightEnabled = $('cw_right').checked;
+        if (!leftEnabled && !rightEnabled){ note('Left 또는 Right 중 적어도 하나 선택하세요'); return; }
+        cw.mode = $('cw_mode').value;
+        // angles/amps/durations/repeats already updated by bindings
+        cw.started = true; cw.runningLeft = leftEnabled; cw.runningRight = rightEnabled; cw.startTime = performance.now();
+        setText('cw_status','상태: 실행 중');
+        logCw(`시작: mode=${cw.mode} L:angle=${cw.baseDegL}° amp=${(cw.ampMetersL*1000).toFixed(1)}mm dur=${(cw.durationMsL/1000).toFixed(2)}s reps=${cw.repeatsL} | R:angle=${cw.baseDegR}° amp=${(cw.ampMetersR*1000).toFixed(1)}mm dur=${(cw.durationMsR/1000).toFixed(2)}s reps=${cw.repeatsR}`);
+      });
+      $('cw_stop').addEventListener('click', ()=>{ stopCw(); note('훈련 정지됨'); });
+      $('cw_toggleTargets').addEventListener('click', ()=>{ targetsVisible = !targetsVisible; leftTarget.visible = rightTarget.visible = targetsVisible; });
+
+      function stopCw(){ cw.runningLeft=false; cw.runningRight=false; cw.started=false; state.L_anim.x=state.L_anim.y=0; state.R_anim.x=state.R_anim.y=0; setText('cw_status','상태: 정지'); logCw('중지'); }
+      function logCw(msg){ const t=new Date().toLocaleTimeString(); const line=`[${t}] ${msg}`; cw.logLines.push(line); const box=$('cw_log'); box.textContent += line + '\n'; box.scrollTop = box.scrollHeight; }
+
+      // update cw animations per frame (use per-eye params)
+      function updateCw(nowMs){
+        if (!cw.started) return;
+        const elapsed = nowMs - cw.startTime;
+
+        // LEFT
+        if (cw.runningLeft){
+          if (cw.mode === 'reflect'){
+            const cycle = Math.floor(elapsed / cw.durationMsL);
+            if (cycle >= cw.repeatsL){ cw.runningLeft=false; state.L_anim.x=0; state.L_anim.y=0; logCw('Left 완료'); }
+            else {
+              const tIn = (elapsed % cw.durationMsL) / cw.durationMsL;
+              const easing = Math.sin(Math.PI * tIn);
+              const off = easing * cw.ampMetersL;
+              state.L_anim.x = off * Math.cos(cw.baseRadL);
+              state.L_anim.y = off * Math.sin(cw.baseRadL);
+            }
+          } else {
+            const total = cw.repeatsL * cw.durationMsL;
+            if (elapsed >= total){ cw.runningLeft=false; state.L_anim.x=0; state.L_anim.y=0; logCw('Left 완료(orbit)'); }
+            else {
+              const tNorm = (elapsed % cw.durationMsL) / cw.durationMsL;
+              const angleNow = cw.baseRadL - 2*Math.PI * tNorm;
+              state.L_anim.x = cw.ampMetersL * Math.cos(angleNow);
+              state.L_anim.y = cw.ampMetersL * Math.sin(angleNow);
+            }
+          }
+        }
+
+        // RIGHT
+        if (cw.runningRight){
+          if (cw.mode === 'reflect'){
+            const cycle = Math.floor(elapsed / cw.durationMsR);
+            if (cycle >= cw.repeatsR){ cw.runningRight=false; state.R_anim.x=0; state.R_anim.y=0; logCw('Right 완료'); }
+            else {
+              const tIn = (elapsed % cw.durationMsR) / cw.durationMsR;
+              const easing = Math.sin(Math.PI * tIn);
+              const off = easing * cw.ampMetersR;
+              state.R_anim.x = off * Math.cos(cw.baseRadR);
+              state.R_anim.y = off * Math.sin(cw.baseRadR);
+            }
+          } else {
+            const total = cw.repeatsR * cw.durationMsR;
+            if (elapsed >= total){ cw.runningRight=false; state.R_anim.x=0; state.R_anim.y=0; logCw('Right 완료(orbit)'); }
+            else {
+              const tNorm = (elapsed % cw.durationMsR) / cw.durationMsR;
+              const angleNow = cw.baseRadR - 2*Math.PI * tNorm;
+              state.R_anim.x = cw.ampMetersR * Math.cos(angleNow);
+              state.R_anim.y = cw.ampMetersR * Math.sin(angleNow);
+            }
+          }
+        }
+
+        if (!cw.runningLeft && !cw.runningRight && cw.started){ cw.started=false; setText('cw_status','상태: 완료'); logCw('모든 목표 완료'); }
+      }
+
+      // apply prism + animation offsets (use per-eye D, roll, toe)
+      function applyPrism(){
+        try{
+          const DL = Number.isFinite(state.L_D) && state.L_D > 0.05 ? state.L_D : 2.0;
+          const DR = Number.isFinite(state.R_D) && state.R_D > 0.05 ? state.R_D : 2.0;
+          const s = (delta, D)=> 0.01 * (Number.isFinite(delta)?delta:0) * D;
+
+          const xL = s(state.L_BI, DL) - s(state.L_BO, DL), xR = -s(state.R_BI, DR) + s(state.R_BO, DR);
+          const yL = s(state.L_BU, DL) - s(state.L_BD, DL), yR = s(state.R_BU, DR) - s(state.R_BD, DR);
+          const zL = -DL + (Number.isFinite(state.L_z)?state.L_z:0), zR = -DR + (Number.isFinite(state.R_z)?state.R_z:0);
+
+          leftPlane.position.set( xL + state.L_anim.x, yL + state.L_anim.y, zL );
+          rightPlane.position.set( xR + state.R_anim.x, yR + state.R_anim.y, zR );
+
+          const magL = Number.isFinite(state.L_mag)?state.L_mag:1.0, magR = Number.isFinite(state.R_mag)?state.R_mag:1.0;
+          leftPlane.scale.set(magL, magL, 1); rightPlane.scale.set(magR, magR, 1);
+
+          // separate roll/toe per-eye
+          leftPlane.rotation.z = THREE.MathUtils.degToRad( (Number.isFinite(state.L_roll)?state.L_roll:0) );
+          rightPlane.rotation.z = THREE.MathUtils.degToRad( (Number.isFinite(state.R_roll)?state.R_roll:0) );
+          leftPlane.rotation.y = THREE.MathUtils.degToRad( (Number.isFinite(state.L_toe)?state.L_toe:0) );
+          rightPlane.rotation.y = THREE.MathUtils.degToRad( (Number.isFinite(state.R_toe)?state.R_toe:0) );
+
+          cross.position.set(0,0, -Math.min(DL,DR));
+
+          const targetOffset = 0.02;
+          leftTarget.position.set( xL + state.L_anim.x, yL + state.L_anim.y, zL + targetOffset );
+          rightTarget.position.set( xR + state.R_anim.x, yR + state.R_anim.y, zR + targetOffset );
+          leftTarget.visible = rightTarget.visible = targetsVisible;
+
+          window._prism_debug.last = { xL, xR, yL, yR, zL, zR, magL, magR, DL, DR, L_anim:{...state.L_anim}, R_anim:{...state.R_anim} };
+        }catch(e){ console.error('[PrismDemo] applyPrism error', e); }
+      }
+
+      // ------------ Recording setup (new) ------------
+      // We'll capture the left and right halves by copying the rendered main canvas into two hidden 2D canvases,
+      // and then record those canvases' streams with MediaRecorder so each eye is saved separately.
+      const rec = {
+        leftCanvas: null, leftCtx: null, leftRecorder: null, leftChunks: [], leftUrl: null,
+        rightCanvas: null, rightCtx: null, rightRecorder: null, rightChunks: [], rightUrl: null,
+        recording: false, srcHalfW: 0, srcH: 0, fps: 30, mime: null
+      };
+
+      // create hidden canvases
+      function ensureRecCanvases(){
+        if (!rec.leftCanvas){
+          rec.leftCanvas = document.createElement('canvas');
+          rec.leftCanvas.style.display = 'none';
+          rec.leftCtx = rec.leftCanvas.getContext('2d');
+          document.body.appendChild(rec.leftCanvas);
+        }
+        if (!rec.rightCanvas){
+          rec.rightCanvas = document.createElement('canvas');
+          rec.rightCanvas.style.display = 'none';
+          rec.rightCtx = rec.rightCanvas.getContext('2d');
+          document.body.appendChild(rec.rightCanvas);
+        }
+      }
+
+      function startRecording(){
+        if (rec.recording) return;
+        ensureRecCanvases();
+        // make sure any previous blobs/URLs cleared
+        if (rec.leftUrl){ URL.revokeObjectURL(rec.leftUrl); rec.leftUrl = null; }
+        if (rec.rightUrl){ URL.revokeObjectURL(rec.rightUrl); rec.rightUrl = null; }
+
+        // use the canvas backing buffer size to set recorder canvas sizes
+        // IMPORTANT: use renderer.domElement.width/height which reflect the drawing buffer size
+        const w = canvas.width, h = canvas.height;
+        const halfW = Math.floor(w / 2);
+        if (halfW <= 0 || h <= 0){ note('녹화 불가: 캔버스 크기 문제'); return; }
+
+        rec.srcHalfW = halfW;
+        rec.srcH = h;
+
+        rec.leftCanvas.width = halfW; rec.leftCanvas.height = h;
+        rec.rightCanvas.width = halfW; rec.rightCanvas.height = h;
+
+        rec.leftChunks = []; rec.rightChunks = [];
+
+        // try to pick a good mime type
+        const preferred = ['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'];
+        let mime = '';
+        for (const m of preferred){ if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)){ mime = m; break; } }
+        if (!mime) mime = 'video/webm';
+
+        rec.mime = mime;
+
+        try{
+          const leftStream = rec.leftCanvas.captureStream(rec.fps);
+          const rightStream = rec.rightCanvas.captureStream(rec.fps);
+
+          rec.leftRecorder = new MediaRecorder(leftStream, { mimeType: mime });
+          rec.rightRecorder = new MediaRecorder(rightStream, { mimeType: mime });
+
+          rec.leftRecorder.ondataavailable = (ev)=>{ if (ev.data && ev.data.size) rec.leftChunks.push(ev.data); };
+          rec.rightRecorder.ondataavailable = (ev)=>{ if (ev.data && ev.data.size) rec.rightChunks.push(ev.data); };
+
+          rec.leftRecorder.onstop = ()=>{ const blob = new Blob(rec.leftChunks, {type: mime}); rec.leftUrl = URL.createObjectURL(blob); $('recDownloadL').disabled = false; $('recStatus').textContent = '왼쪽 녹화 완료'; };
+          rec.rightRecorder.onstop = ()=>{ const blob = new Blob(rec.rightChunks, {type: mime}); rec.rightUrl = URL.createObjectURL(blob); $('recDownloadR').disabled = false; $('recStatus').textContent = '오른쪽 녹화 완료'; };
+
+          rec.leftRecorder.start();
+          rec.rightRecorder.start();
+          rec.recording = true;
+
+          // UI changes
+          $('recStart').disabled = true;
+          $('recStop').disabled = false;
+          $('recDownloadL').disabled = true;
+          $('recDownloadR').disabled = true;
+          setText('recStatus','녹화 중...');
+          note('녹화 시작됨');
+        }catch(e){
+          console.error('녹화 시작 실패', e);
+          note('녹화 시작 실패: ' + (e.message||e));
+        }
+      }
+
+      function stopRecording(){
+        if (!rec.recording) return;
+        try{
+          if (rec.leftRecorder && rec.leftRecorder.state !== 'inactive') rec.leftRecorder.stop();
+          if (rec.rightRecorder && rec.rightRecorder.state !== 'inactive') rec.rightRecorder.stop();
+        }catch(e){ console.warn('stopRecording error', e); }
+        rec.recording = false;
+
+        // UI updates
+        $('recStart').disabled = false;
+        $('recStop').disabled = true;
+        setText('recStatus','처리 중... (파일 생성)');
+        note('녹화 중지 — 파일 준비 중');
+      }
+
+      function downloadLeft(){
+        if (!rec.leftUrl) { note('왼쪽 녹화 파일 없음'); return; }
+        const a = document.createElement('a');
+        a.href = rec.leftUrl;
+        a.download = `prism_left_${timestamp()}.webm`;
+        document.body.appendChild(a); a.click(); a.remove();
+      }
+      function downloadRight(){
+        if (!rec.rightUrl) { note('오른쪽 녹화 파일 없음'); return; }
+        const a = document.createElement('a');
+        a.href = rec.rightUrl;
+        a.download = `prism_right_${timestamp()}.webm`;
+        document.body.appendChild(a); a.click(); a.remove();
+      }
+
+      function timestamp(){
+        const d = new Date();
+        return d.toISOString().replace(/[:.]/g,'-');
+      }
+
+      // hook UI buttons
+      $('recStart').addEventListener('click', ()=> startRecording());
+      $('recStop').addEventListener('click', ()=> stopRecording());
+      $('recDownloadL').addEventListener('click', ()=> downloadLeft());
+      $('recDownloadR').addEventListener('click', ()=> downloadRight());
+
+      // ------------ end recording setup ------------
+
+      // render loop + split preview (adjust canvas height to not be hidden by UI)
+      renderer.setAnimationLoop((time) => {
+        updateCw(performance.now());
+        applyPrism();
+        if (renderer.xr.isPresenting){ ensureEyeLayers(); renderer.render(scene,camera); }
+        else { renderSplitPC(); }
+
+        // If recording, copy left/right halves into hidden canvases for MediaRecorder
+        if (rec.recording && rec.srcHalfW > 0 && rec.srcH > 0 && rec.leftCtx && rec.rightCtx){
+          try{
+            // Copy from main canvas backing buffer, using its pixel size coordinates
+            const srcHalf = rec.srcHalfW, srcH = rec.srcH;
+            // left half
+            rec.leftCtx.drawImage(canvas, 0, 0, srcHalf, srcH, 0, 0, rec.leftCanvas.width, rec.leftCanvas.height);
+            // right half
+            rec.rightCtx.drawImage(canvas, srcHalf, 0, srcHalf, srcH, 0, 0, rec.rightCanvas.width, rec.rightCanvas.height);
+          }catch(e){
+            // copying may fail in some contexts; don't break rendering loop
+            console.warn('frame copy for recording failed', e);
+          }
+        }
+
+        updateFloatingControlsVisibility();
+      });
+
+      function renderSplitPC(){
+        try{
+          const w = window.innerWidth;
+          const uiEl = $('ui');
+          // if UI visible, shrink available height so UI doesn't visually cover the rendered area
+          let hAvail = window.innerHeight;
+          if (!uiEl.classList.contains('hidden')){
+            const rect = uiEl.getBoundingClientRect();
+            // leave a small margin
+            hAvail = Math.max(64, Math.floor(window.innerHeight - rect.height - 18));
+            canvas.style.height = hAvail + 'px';
+          } else {
+            canvas.style.height = window.innerHeight + 'px';
+            hAvail = window.innerHeight;
+          }
+          // renderer size - we keep false so canvas.width/height reflect actual backing size
+          renderer.setSize(w, hAvail, false);
+          renderer.setScissorTest(true);
+
+          camera.aspect = w / hAvail;
+          camera.updateProjectionMatrix();
+
+          camera.layers.set(1);
+          renderer.setViewport(0, 0, Math.floor(w/2), hAvail);
+          renderer.setScissor(0, 0, Math.floor(w/2), hAvail);
+          renderer.render(scene, camera);
+
+          camera.layers.set(2);
+          renderer.setViewport(Math.floor(w/2), 0, Math.ceil(w/2), hAvail);
+          renderer.setScissor(Math.floor(w/2), 0, Math.ceil(w/2), hAvail);
+          renderer.render(scene, camera);
+
+          renderer.setScissorTest(false);
+        }catch(e){ console.error('[PrismDemo] renderSplitPC error', e); }
+      }
+
+      function adjustCanvasForUI(){
+        // Called when UI layout changes (fold/hide) to update canvas styling immediately
+        const ev = new Event('resize'); window.dispatchEvent(ev);
+      }
+
+      function ensureEyeLayers(){
+        const xrCam = renderer.xr.getCamera(camera);
+        if (xrCam && xrCam.isArrayCamera && xrCam.cameras && xrCam.cameras.length>=2){
+          xrCam.cameras[0].layers.set(1); xrCam.cameras[1].layers.set(2);
+        }
+      }
+
+      // resize
+      window.addEventListener('resize', ()=>{ /* renderSplitPC adjusts on next frame */ });
+
+      // VR button
+      $('enterVR').addEventListener('click', ()=> hiddenVRButton.click());
+
+      // playback floating controls wiring (they call same handlers as UI)
+      $('fplay').addEventListener('click', ()=> $('uiPlay').click());
+      $('fpause').addEventListener('click', ()=> $('uiPause').click());
+      $('fstop').addEventListener('click', ()=> $('uiStop').click());
+
+      // reset / tests
+      $('reset').addEventListener('click', ()=> resetAll());
+      $('runTests').addEventListener('click', ()=> { console.log(window._prism_debug); console.log('last:', window._prism_debug.last); note('자기진단: 콘솔을 확인하세요'); });
+
+      function resetAll(){
+        // reset per-eye settings
+        const ids = ['L_dist','R_dist','L_roll','R_roll','L_toe','R_toe','L_BI','L_BO','L_BU','L_BD','R_BI','R_BO','R_BU','R_BD','L_mag','R_mag','L_z','R_z'];
+        ids.forEach(id=>{ const el=$(id); if (el){ el.value = (id==='L_mag'||id==='R_mag')?1.0:0; el.dispatchEvent(new Event('input')); }});
+        // reset training main/compact controls to defaults
+        const mainReset = [
+          ['cw_angle_L',30],['cw_angle_L_num',30],['cw_angle_R',330],['cw_angle_R_num',330],
+          ['cw_amp_L',10],['cw_amp_L_num',10],['cw_amp_R',10],['cw_amp_R_num',10],
+          ['cw_duration_L',3],['cw_duration_L_num',3],['cw_duration_R',3],['cw_duration_R_num',3],
+          ['cw_repeats_L',3],['cw_repeats_L_num',3],['cw_repeats_R',3],['cw_repeats_R_num',3]
+        ];
+        mainReset.forEach(([id,val])=>{ if($(id)){ $(id).value = val; $(id).dispatchEvent(new Event('input')); }});
+        // compact panel values sync
+        const compactReset = [
+          ['compact_cw_angle_L','30'],['compact_cw_angle_L_num','30'],
+          ['compact_cw_angle_R','330'],['compact_cw_angle_R_num','330'],
+          ['compact_cw_amp_L','10'],['compact_cw_amp_L_num','10'],['compact_cw_amp_R','10'],['compact_cw_amp_R_num','10'],
+          ['compact_cw_dur_L','3'],['compact_cw_dur_L_num','3'],['compact_cw_dur_R','3'],['compact_cw_dur_R_num','3'],
+          ['compact_cw_reps_L','3'],['compact_cw_reps_L_num','3'],['compact_cw_reps_R','3'],['compact_cw_reps_R_num','3']
+        ];
+        compactReset.forEach(([id,val])=>{ if($(id)){ $(id).value = val; $(id).dispatchEvent(new Event('input')); }});
+        stopCw(); clearAsset(); $('cw_log').textContent = ''; note('리셋 완료');
+
+        // stop any recording and clear downloads
+        try{ if (rec.recording) stopRecording(); }catch(e){}
+        if (rec.leftUrl){ URL.revokeObjectURL(rec.leftUrl); rec.leftUrl=null; $('recDownloadL').disabled = true; }
+        if (rec.rightUrl){ URL.revokeObjectURL(rec.rightUrl); rec.rightUrl=null; $('recDownloadR').disabled = true; }
+        $('recStatus').textContent = '준비됨';
+      }
+
+      // small toast helper
+      let toast;
+      function note(msg){
+        if(!toast){ toast = document.createElement('div'); toast.style.position='fixed'; toast.style.right='12px'; toast.style.bottom='12px'; toast.style.background='rgba(20,26,36,.95)'; toast.style.border='1px solid #263346'; toast.style.borderRadius='10px'; toast.style.padding='8px 10px'; toast.style.color='#ddecff'; toast.style.fontSize='12px'; toast.style.zIndex='2000'; document.body.appendChild(toast); }
+        toast.textContent = msg; clearTimeout(note._t); note._t = setTimeout(()=>{ try{ toast.style.opacity='0'; }catch(e){} }, 3000);
+      }
+
+      // boots: disable UI play controls until video ready
+      $('uiPlay').disabled = true; $('uiPause').disabled = true; $('uiStop').disabled = true;
+      // initially disable recording start until a content is loaded
+      $('recStart').disabled = true;
+      updateFloatingControlsVisibility();
+      console.info('[PrismDemo] debug handles: window._prism_debug; state exposed as window.prismState');
+
+    } // end init
+
+    // helpers outside
+    function makeCalibrationTexture(w,h){
+      const cvs = document.createElement('canvas'); cvs.width=w; cvs.height=h; const ctx=cvs.getContext('2d');
+      ctx.fillStyle='#0e141d'; ctx.fillRect(0,0,w,h);
+      const N=18;
+      for(let y=0;y<N;y++){ for(let x=0;x<N*2;x++){ if(((x+y)&1)===0){ ctx.fillStyle='#182131'; const cw=w/(N*2), ch=h/N; ctx.fillRect(x*cw,y*ch,cw,ch); } } }
+      ctx.strokeStyle='#8fb9ff'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(w/2,0); ctx.lineTo(w/2,h); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0,h/2); ctx.lineTo(w,h/2); ctx.stroke();
+      ctx.strokeStyle='#5f8ad4'; ctx.lineWidth=2; for(let r=60;r<Math.min(w,h)/2;r+=80){ ctx.beginPath(); ctx.arc(w/2,h/2,r,0,Math.PI*2); ctx.stroke(); }
+      ctx.fillStyle='#b7d2ff'; ctx.font='26px system-ui'; ctx.textAlign='center'; ctx.fillText('Calibration Grid — Prism Demo', w/2, 44);
+      return new THREE.CanvasTexture(cvs);
+    }
+    function makeFixationCross(){ const g=new THREE.Group(); const geo=new THREE.BoxGeometry(0.02,0.002,0.001); const mat=new THREE.MeshBasicMaterial({color:0xffe9a6}); const h=new THREE.Mesh(geo,mat); const v=new THREE.Mesh(geo,mat); v.rotation.z=Math.PI/2; g.add(h,v); return g; }
+  </script>
+</body>
+</html>
